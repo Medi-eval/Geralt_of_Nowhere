@@ -1,0 +1,73 @@
+import sqlite3
+
+DB_NAME = "/data/bot_history.db"
+
+
+def init_db():
+    with sqlite3.connect(DB_NAME) as conn:
+        cursor = conn.cursor()
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS message_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                chat_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                username TEXT,
+                role TEXT NOT NULL,
+                text TEXT NOT NULL,
+                timestamp DATETIME DEFAULT (DATETIME('now', '+3 hours')) -- Московское время
+            )
+        """)
+        # Индекс для мгновенного поиска по chat_id
+        cursor.execute(
+            "CREATE INDEX IF NOT EXISTS idx_chat_id ON message_history(chat_id)"
+        )
+        conn.commit()
+
+
+def add_message(chat_id: int, user_id: int, username: str, role: str, text: str):
+    with sqlite3.connect(DB_NAME) as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            "INSERT INTO message_history (chat_id, user_id, username, role, text) VALUES (?, ?, ?, ?, ?)",
+            (chat_id, user_id, username, role, text),
+        )
+        conn.commit()
+
+
+def get_history(chat_id: int, limit: int = 20) -> list:
+    with sqlite3.connect(DB_NAME) as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            SELECT role, username, text FROM message_history 
+            WHERE chat_id = ?
+            ORDER BY id DESC 
+            LIMIT ?
+        """,
+            (chat_id, limit),
+        )
+
+        rows = cursor.fetchall()
+
+        history = []
+        for role, username, text in reversed(rows):
+            if role == "bot":
+                history.append({"role": "assistant", "content": text})
+            else:
+                formatted_text = f"[{username}]: {text}"
+                history.append({"role": "user", "content": formatted_text})
+
+        return history
+
+
+def clear_old_history(days_to_keep: int = 7):
+    with sqlite3.connect(DB_NAME) as conn:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            DELETE FROM message_history 
+            WHERE timestamp < DATETIME('now', '+3 hours', ?)
+        """,
+            (f"-{days_to_keep} days",),
+        )
+        conn.commit()
